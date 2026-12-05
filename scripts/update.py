@@ -164,7 +164,7 @@ def main():
                            match="Mapped" if career else "Identity review",nhlId=nid,audit=audit))
     # Do not publish a regression in the independently validated historical audit.
     path = ROOT / "data.js"
-    old = json.loads(path.read_text(encoding="utf-8").split("window.DATA=",1)[1].split(";",1)[0])
+    old, _ = json.JSONDecoder().raw_decode(path.read_text(encoding="utf-8").split("window.DATA=",1)[1])
     old_by_id = {p["id"]:p for p in old}
     for p in output:
         previous = old_by_id.get(p["id"])
