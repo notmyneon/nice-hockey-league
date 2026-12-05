@@ -139,6 +139,9 @@ def main():
             if len(matched) != 1 or matched[0] not in historical:
                 raise ValueError(f"Game {gid} has no available roster period")
             game_period[gid] = matched[0]
+    expected = {gid for gid,(date,when,state) in games.items() if START <= dt.date.fromisoformat(date) <= today and state in {"OFF","FINAL"}}
+    if expected != set(game_period):
+        raise ValueError("Completed NHL schedule and game participation coverage differ")
     by_game = collections.defaultdict(set)
     for gid,pid in appearances:
         if gid in game_period:
@@ -169,7 +172,9 @@ def main():
     for p in output:
         previous = old_by_id.get(p["id"])
         if previous and previous["nhlId"] and previous["gp"] is not None:
-            if p["gp"] is None or p["gp"] < previous["gp"] or p["career"] < previous["career"]:
+            old_audit = {tuple(a) for a in previous["audit"]}
+            new_audit = {tuple(a) for a in p["audit"]}
+            if not old_audit.issubset(new_audit) or p["gp"] is None or p["gp"] < previous["gp"] or p["career"] < previous["career"]:
                 raise ValueError(f"GP regression for {p['name']}; manual investigation required")
     meta = dict(updated=now.isoformat(),period=number,matched=sum(p["nhlId"] is not None for p in output),
                 unresolved=sum(p["nhlId"] is None for p in output),finalGames=len(game_period))
