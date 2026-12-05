@@ -1,0 +1,182 @@
+"""Rebuild NiceHL eligibility from public APIs; fail closed on incomplete data."""
+import collections
+import datetime as dt
+import json
+import pathlib
+import re
+import time
+import urllib.parse
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+FAN = "https://www.fantrax.com/fxea/general/"
+NHL = "https://api.nhle.com/stats/rest/en/"
+WEB = "https://api-web.nhle.com/v1/"
+LEAGUE = "nkff39cwmqn26z64"
+SEASON = 20262027
+START = dt.date(2026, 9, 29)
+UTC = dt.timezone.utc
+CACHE = ROOT / "data" / "rosters"
+CACHE.mkdir(parents=True, exist_ok=True)
+
+def get(url, **params):
+    if params:
+        url += "?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "NiceHL eligibility tracker/1.0"})
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        data = json.load(resp)
+    time.sleep(1)
+    return data
+
+def stamp(s):
+    return dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+def save(path, data):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    tmp.replace(path)
+
+def rows(kind, expression, game=False):
+    start = 0
+    out = []
+    sort = [{"property": "gameId", "direction": "ASC"}] if game else []
+    sort.append({"property": "playerId", "direction": "ASC"})
+    while True:
+        response = get(NHL + kind + "/summary", isAggregate=str(not game).lower(),
+                       isGame=str(game).lower(), start=start, limit=500,
+                       sort=json.dumps(sort), cayenneExp=expression)
+        batch = response["data"]
+        total = int(response["total"])
+        if game and total >= 10000:
+            raise ValueError("Possible game query result cap")
+        if not batch and start < total:
+            raise ValueError("Incomplete NHL pagination")
+        out.extend(batch)
+        start += len(batch)
+        if start >= total:
+            if start != total:
+                raise ValueError("NHL pagination count changed")
+            return out
+
+def roster(data, number, teams):
+    if int(data["period"]) != number or set(data["rosters"]) != teams:
+        raise ValueError(f"Incomplete roster period {number}")
+    result = {}
+    for tid, team in data["rosters"].items():
+        for p in team["rosterItems"]:
+            if p["id"] in result or p["status"] not in {"ACTIVE","RESERVE","INJURED_RESERVE","MINORS"}:
+                raise ValueError(f"Invalid roster record in period {number}")
+            result[p["id"]] = (tid, team["teamName"], p)
+    if not result:
+        raise ValueError("Empty roster")
+    return result
+
+def main():
+    now = dt.datetime.now(UTC)
+    info = get(FAN + "getLeagueInfo", leagueId=LEAGUE, excludePlayerInfo="true")
+    current = get(FAN + "getTeamRosters", leagueId=LEAGUE)
+    teams = set(current["rosters"])
+    if len(teams) != 16:
+        raise ValueError("Expected 16 teams")
+    number = int(current["period"])
+    live = roster(current, number, teams)
+    periods = sorted([(int(p["number"]), stamp(p["startDate"]), stamp(p["endDate"])) for p in info["rosterPeriods"]])
+    if [p[0] for p in periods] != list(range(1,len(periods)+1)):
+        raise ValueError("Missing roster period definitions")
+    historical = {}
+    for n, begin, end in periods:
+        if n > number:
+            break
+        path = CACHE / f"{n:03}.json"
+        # Refresh recent periods to accommodate lineup corrections.
+        if path.exists() and n < number - 3:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            raw = get(FAN + "getTeamRosters", leagueId=LEAGUE, period=n)
+        historical[n] = roster(raw,n,teams)
+        save(path,raw)
+    mappings_path = ROOT / "data" / "player-mappings.json"
+    mappings = json.loads(mappings_path.read_text(encoding="utf-8"))
+    careers = {}
+    for kind in ("skater","goalie"):
+        for p in rows(kind,"gameTypeId=2"):
+            key = int(p["playerId"])
+            if key in careers:
+                raise ValueError("Duplicate NHL career identity")
+            careers[key] = p
+    # Retrieve all season appearances using bounded date ranges.
+    games = {}
+    appearances = set()
+    today = now.date()
+    cursor = START
+    while cursor <= today:
+        end = min(cursor + dt.timedelta(days=6),today)
+        schedule = get(WEB + "schedule/" + str(cursor))
+        for day in schedule["gameWeek"]:
+            for game in day["games"]:
+                if game["gameType"] == 2:
+                    games[int(game["id"])] = (day["date"],stamp(game["startTimeUTC"]),game["gameState"])
+        for kind in ("skater","goalie"):
+            expr = f"seasonId={SEASON} and gameTypeId=2 and gameDate>='{cursor}' and gameDate<='{end}'"
+            for row in rows(kind,expr,True):
+                if not str(cursor) <= str(row["gameDate"])[:10] <= str(end):
+                    raise ValueError("Date filter not respected")
+                key = (int(row["gameId"]),int(row["playerId"]))
+                if key in appearances:
+                    raise ValueError("Duplicate player-game")
+                if int(row.get("gamesPlayed",0)) > 0:
+                    appearances.add(key)
+        cursor += dt.timedelta(days=7)
+    game_period = {}
+    for gid,pid in appearances:
+        if gid not in games:
+            raise ValueError("Missing NHL game timestamp")
+        date, when, state = games[gid]
+        if state not in {"OFF","FINAL"}:
+            continue
+        if gid not in game_period:
+            matched = [n for n,a,b in periods if a <= when <= b]
+            if len(matched) != 1 or matched[0] not in historical:
+                raise ValueError(f"Game {gid} has no available roster period")
+            game_period[gid] = matched[0]
+    by_game = collections.defaultdict(set)
+    for gid,pid in appearances:
+        if gid in game_period:
+            by_game[gid].add(pid)
+    audits = collections.defaultdict(list)
+    for gid, n in game_period.items():
+        for fid,(tid,team,p) in historical[n].items():
+            if p["status"] == "ACTIVE" and mappings.get(fid,{}).get("nhlId") in by_game[gid]:
+                audits[fid].append([games[gid][0],str(gid),tid])
+    states = {"ACTIVE":"Active","RESERVE":"Bench","INJURED_RESERVE":"Injured Reserve","MINORS":"Minors"}
+    output = []
+    for fid,(tid,team,p) in live.items():
+        m = mappings.get(fid,{})
+        nid = m.get("nhlId")
+        career = careers.get(nid)
+        if nid is not None and career is None:
+            raise ValueError(f"Missing known career identity {fid}")
+        audit = sorted(audits[fid])
+        output.append(dict(name=m.get("name",f"Unmapped player {fid}"),id=fid,team=team,teamId=tid,
+                           nhl=m.get("nhl",""),position=p["position"],goalie=p["position"]=="G",
+                           status=states[p["status"]],career=int(career["gamesPlayed"]) if career else None,
+                           gp=len(audit) if career else None,current=sum(a[2]==tid for a in audit) if career else None,
+                           match="Mapped" if career else "Identity review",nhlId=nid,audit=audit))
+    # Do not publish a regression in the independently validated historical audit.
+    path = ROOT / "data.js"
+    old = json.loads(path.read_text(encoding="utf-8").split("window.DATA=",1)[1].split(";",1)[0])
+    old_by_id = {p["id"]:p for p in old}
+    for p in output:
+        previous = old_by_id.get(p["id"])
+        if previous and previous["nhlId"] and previous["gp"] is not None:
+            if p["gp"] is None or p["gp"] < previous["gp"] or p["career"] < previous["career"]:
+                raise ValueError(f"GP regression for {p['name']}; manual investigation required")
+    meta = dict(updated=now.isoformat(),period=number,matched=sum(p["nhlId"] is not None for p in output),
+                unresolved=sum(p["nhlId"] is None for p in output),finalGames=len(game_period))
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text("window.DATA="+json.dumps(output,ensure_ascii=False,separators=(",",":"))+";\nwindow.DATA_STATUS="+json.dumps(meta)+";\n",encoding="utf-8")
+    tmp.replace(path)
+    print(json.dumps(meta))
+
+if __name__ == "__main__":
+    main()
