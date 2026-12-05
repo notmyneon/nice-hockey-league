@@ -98,6 +98,77 @@ def main():
         save(path,raw)
     mappings_path = ROOT / "data" / "player-mappings.json"
     mappings = json.loads(mappings_path.read_text(encoding="utf-8"))
+    # Refresh the public player directory, including free agents. Resolve all
+    # previously unseen IDs from current AND historical rosters before auditing GP.
+    def normalized(name):
+        return "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if c.isascii() and c.isalnum())
+    directory_raw = get(FAN + "getPlayerIds", sport="NHL")
+    directory = directory_raw.get("players", directory_raw) if isinstance(directory_raw,dict) else directory_raw
+    if isinstance(directory,list):
+        directory = {str(p.get("id") or p.get("fantraxId") or p.get("playerId")):p for p in directory if isinstance(p,dict)}
+    if not isinstance(directory,dict) or len(directory)<100:
+        raise ValueError("Unexpected or incomplete Fantrax player directory")
+    # Verify the wire format against established mappings before trusting it.
+    def directory_name(entry):
+        if isinstance(entry,str):
+            return entry
+        if isinstance(entry,dict):
+            return entry.get("name") or entry.get("fullName") or entry.get("playerName") or ""
+        return ""
+    checks = [fid for fid,m in mappings.items() if m.get("nhlId") is not None]
+    verified = sum(normalized(directory_name(directory.get(fid)))==normalized(mappings[fid]["name"]) for fid in checks)
+    if verified < len(checks)*0.80:
+        sample = next(iter(directory.values()))
+        raise ValueError(f"Fantrax directory format/coverage failed: {verified}/{len(checks)} names; sample keys: {list(sample) if isinstance(sample,dict) else type(sample).__name__}")
+    print(f"Fantrax player directory: {len(directory)} entries; {verified} known names verified",flush=True)
+    roster_union = {}
+    for entries in historical.values():
+        roster_union.update(entries)
+    roster_union.update(live)
+    for fid,(_,_,p) in roster_union.items():
+        if mappings.get(fid,{}).get("nhlId") is not None or mappings.get(fid,{}).get("zeroGameProspect"):
+            continue
+        entry = directory.get(fid)
+        name = directory_name(entry)
+        if not name:
+            print(f"Missing directory name: {fid}",flush=True)
+            continue
+        team = entry.get("team") or entry.get("teamShortName") or entry.get("teamAbbrev") or "" if isinstance(entry,dict) else ""
+        if not isinstance(team,str):
+            team = ""
+        goalie = p["position"]=="G"
+        m = mappings.setdefault(fid,{"name":name,"nhl":team,"nhlId":None,"goalie":goalie})
+        m.update(name=name,nhl=team or m.get("nhl",""),goalie=goalie)
+        results = get("https://search.d3.nhle.com/api/v1/search/player",culture="en-us",limit=100,q=name)
+        if not isinstance(results,list):
+            raise ValueError("Unexpected NHL player search response")
+        candidates = {int(x["playerId"]):x for x in results if normalized(x.get("name",""))==normalized(name) and x.get("positionCode") and (x["positionCode"]=="G")==goalie}
+        if len(candidates)>1 and team:
+            candidates = {nid:x for nid,x in candidates.items() if x.get("teamAbbrev")==team}
+        if len(candidates)!=1:
+            print(f"Identity review: {name} ({fid}), {len(candidates)} exact candidates",flush=True)
+            continue
+        nid, candidate = next(iter(candidates.items()))
+        if any(other.get("nhlId")==nid for key,other in mappings.items() if key!=fid):
+            print(f"Identity collision: {name} ({fid})",flush=True)
+            continue
+        kind = "goalie" if goalie else "skater"
+        records = rows(kind,f"gameTypeId=2 and playerId={nid}")
+        totals = {int(x["gamesPlayed"]) for x in records if int(x["playerId"])==nid}
+        if len(totals)==1 and next(iter(totals))>0:
+            m.update(nhlId=nid,nhl=candidate.get("teamAbbrev") or m["nhl"])
+            print(f"Auto-mapped {name} ({fid} -> {nid})",flush=True)
+        elif not records:
+            # An empty statistics response alone is not proof of zero NHL GP.
+            profile = get(WEB + f"player/{nid}/landing")
+            regular = profile.get("careerTotals",{}).get("regularSeason",{})
+            if regular.get("gamesPlayed")==0:
+                m["zeroGameProspect"]=True
+                print(f"Verified zero-game prospect: {name} ({fid})",flush=True)
+            else:
+                print(f"No explicit zero career GP for {name}; review retained",flush=True)
+        else:
+            print(f"Conflicting career records for {name}; review retained",flush=True)
     # Separate skater and goalie identities; only mapped players affect this league.
     # Identical repeated career totals are harmless, conflicting totals are not.
     wanted = {(("goalie" if m["goalie"] else "skater"), int(m["nhlId"]))
