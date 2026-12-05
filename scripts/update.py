@@ -104,8 +104,23 @@ def main():
         return "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if c.isascii() and c.isalnum())
     directory_raw = get(FAN + "getPlayerIds", sport="NHL")
     directory = directory_raw.get("players", directory_raw) if isinstance(directory_raw,dict) else directory_raw
-    if isinstance(directory,list):
-        directory = {str(p.get("id") or p.get("fantraxId") or p.get("playerId")):p for p in directory if isinstance(p,dict)}
+    # The endpoint returns records with explicit fantraxId fields. Object keys
+    # may be unrelated IDs or array indices; never assume those are Fantrax IDs.
+    entries = directory.values() if isinstance(directory,dict) else directory
+    if isinstance(directory,(dict,list)):
+        indexed = {}
+        for entry in entries:
+            if not isinstance(entry,dict):
+                continue
+            fid = entry.get("fantraxId") or entry.get("id") or entry.get("playerId")
+            if fid is None:
+                continue
+            fid = str(fid).strip().lower()
+            if fid in indexed and indexed[fid].get("name") != entry.get("name"):
+                raise ValueError(f"Conflicting Fantrax directory identity: {fid}")
+            indexed[fid] = entry
+        if indexed:
+            directory = indexed
     if not isinstance(directory,dict) or len(directory)<100:
         raise ValueError("Unexpected or incomplete Fantrax player directory")
     # Verify the wire format against established mappings before trusting it.
