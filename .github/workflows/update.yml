@@ -1,6 +1,8 @@
 name: Update eligibility
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 13 * * *'
 permissions:
   contents: read
 concurrency:
@@ -10,19 +12,51 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Restore historical roster cache
+        uses: actions/cache@v4
+        with:
+          path: data/rosters/
+          key: nicehl-rosters-20262027-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            nicehl-rosters-20262027-
       - name: Validate and rebuild data
         run: |
           python -m py_compile scripts/update.py
           python scripts/update.py
-      - name: Save test results without changing live site
-        uses: actions/upload-artifact@v4
+      - name: Commit validated dataset
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data.js
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh NiceHL eligibility data"
+            git push origin HEAD:main
+          fi
+      - name: Prepare website files
+        run: |
+          mkdir -p _site
+          cp index.html data.js _site/
+      - name: Package website for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
         with:
-          name: eligibility-validation
-          path: |
-            data.js
-            data/rosters/
+          path: _site
+  deploy:
+    needs: update
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy validated website
+        id: deployment
+        uses: actions/deploy-pages@v4
