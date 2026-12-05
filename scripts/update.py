@@ -161,6 +161,7 @@ def main():
     for gid,pid in appearances:
         if gid in game_period:
             by_game[gid].add(pid)
+    season_gp = collections.Counter(pid for gid,pid in appearances if gid in game_period)
     audits = collections.defaultdict(list)
     for gid, n in game_period.items():
         for fid,(tid,team,p) in historical[n].items():
@@ -178,6 +179,7 @@ def main():
         output.append(dict(name=m.get("name",f"Unmapped player {fid}"),id=fid,team=team,teamId=tid,
                            nhl=m.get("nhl",""),position=p["position"],goalie=p["position"]=="G",
                            status=states[p["status"]],career=int(career["gamesPlayed"]) if career else None,
+                           preSeasonGP=max(0,int(career["gamesPlayed"])-season_gp[nid]) if career else None,
                            gp=len(audit) if career else None,current=sum(a[2]==tid for a in audit) if career else None,
                            match="Mapped" if career else "Identity review",nhlId=nid,audit=audit))
     # Do not publish a regression in the independently validated historical audit.
