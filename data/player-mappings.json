@@ -75,25 +75,29 @@
     "name": "Justin Carbonneau",
     "nhl": "STL",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "064om": {
     "name": "Michael Hage",
     "nhl": "DET",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06sqm": {
     "name": "Ryker Lee",
     "nhl": "NSH",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06c42": {
     "name": "Benjamin Rautiainen",
     "nhl": "TBL",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "05m18": {
     "name": "Isak Rosen",
@@ -105,7 +109,8 @@
     "name": "Ryan Lin",
     "nhl": "SJS",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06hcp": {
     "name": "Anton Silaev",
@@ -225,7 +230,8 @@
     "name": "Wyatt Cullen",
     "nhl": "NSH",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "05xcm": {
     "name": "Jonathan Lekkerimaki",
@@ -237,7 +243,8 @@
     "name": "Alexander Zharovsky",
     "nhl": "MTL",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "067yd": {
     "name": "David Reinbacher",
@@ -279,7 +286,8 @@
     "name": "Alexei Medvedev",
     "nhl": "VAN",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   },
   "06cl1": {
     "name": "Emmitt Finnie",
@@ -387,7 +395,8 @@
     "name": "Adam Novotny",
     "nhl": "VAN",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "04mq0": {
     "name": "Matt Savoie",
@@ -537,7 +546,8 @@
     "name": "Xavier Villeneuve",
     "nhl": "CHI",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "05mwh": {
     "name": "Devon Levi",
@@ -561,7 +571,8 @@
     "name": "Michael Hrabal",
     "nhl": "UTA",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   },
   "051w5": {
     "name": "Trent Miner",
@@ -657,13 +668,15 @@
     "name": "Carter Bear",
     "nhl": "DET",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06loj": {
     "name": "Ethan Belchetz",
     "nhl": "UTA",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06lok": {
     "name": "Viggo Bjorck",
@@ -675,7 +688,8 @@
     "name": "J.P. Hurlbert",
     "nhl": "DET",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06fzv": {
     "name": "Cole Hutson",
@@ -693,7 +707,8 @@
     "name": "Jackson Smith",
     "nhl": "CBJ",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "04qzc": {
     "name": "Joel Hofer",
@@ -825,7 +840,8 @@
     "name": "Alexander Command",
     "nhl": "WPG",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "066q4": {
     "name": "Konsta Helenius",
@@ -837,7 +853,8 @@
     "name": "Cayden Lindstrom",
     "nhl": "CBJ",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "03mkm": {
     "name": "Adin Hill",
@@ -855,13 +872,15 @@
     "name": "Trey Augustine",
     "nhl": "DET",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   },
   "06lom": {
     "name": "Mikhail Yegorov",
     "nhl": "NJD",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   },
   "05w9c": {
     "name": "Macklin Celebrini",
@@ -975,13 +994,15 @@
     "name": "Chase Reid",
     "nhl": "SEA",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "070fp": {
     "name": "Daxon Rudolph",
     "nhl": "BUF",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "0222k": {
     "name": "Darcy Kuemper",
@@ -1095,19 +1116,22 @@
     "name": "Oscar Hemming",
     "nhl": "CBJ",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06mbm": {
     "name": "Aatos Koivu",
     "nhl": "MTL",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06pyz": {
     "name": "Bill Zonnon",
     "nhl": "PIT",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "074v8": {
     "name": "Alberts Smits",
@@ -1119,7 +1143,8 @@
     "name": "Keaton Verhoeff",
     "nhl": "SJS",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "0529k": {
     "name": "Yaroslav Askarov",
@@ -1221,7 +1246,8 @@
     "name": "Colby Barlow",
     "nhl": "WPG",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06449": {
     "name": "Nate Danielson",
@@ -1245,19 +1271,22 @@
     "name": "Caleb Malhotra",
     "nhl": "VAN",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "071wj": {
     "name": "Carson Carels",
     "nhl": "CGY",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06pyp": {
     "name": "Radim Mrtka",
     "nhl": "BUF",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "05oxl": {
     "name": "Leevi Merilainen",
@@ -1293,7 +1322,8 @@
     "name": "Ilya Nabokov",
     "nhl": "COL",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   },
   "04f2d": {
     "name": "Drake Batherson",
@@ -1377,13 +1407,15 @@
     "name": "Andrew Cristall",
     "nhl": "WSH",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "05rjy": {
     "name": "Cole Eiserman",
     "nhl": "NYI",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06mb0": {
     "name": "Matvei Gridin",
@@ -1527,13 +1559,15 @@
     "name": "Aiden Fink",
     "nhl": "NSH",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06axx": {
     "name": "William Horcoff",
     "nhl": "PIT",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "0644e": {
     "name": "Oliver Moore",
@@ -1797,7 +1831,8 @@
     "name": "Tynan Lawrence",
     "nhl": "STL",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06rus": {
     "name": "Brady Martin",
@@ -1815,7 +1850,8 @@
     "name": "Cameron Schmidt",
     "nhl": "DAL",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "066sp": {
     "name": "Aydar Suniev",
@@ -1845,13 +1881,15 @@
     "name": "Carter George",
     "nhl": "LAK",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   },
   "06gk1": {
     "name": "Jack Ivankovic",
     "nhl": "NSH",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   },
   "03wpi": {
     "name": "Pierre-Luc Dubois",
@@ -1953,7 +1991,8 @@
     "name": "Jake O'Brien",
     "nhl": "SEA",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06pyw": {
     "name": "Victor Eklund",
@@ -2109,7 +2148,8 @@
     "name": "Tij Iginla",
     "nhl": "UTA",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06hj9": {
     "name": "Porter Martone",
@@ -2121,19 +2161,22 @@
     "name": "Charlie Stramel",
     "nhl": "MIN",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06sn9": {
     "name": "Kashawn Aitcheson",
     "nhl": "NYI",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06rut": {
     "name": "Cameron Reid",
     "nhl": "NSH",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06hcq": {
     "name": "Carter Yakemchuk",
@@ -2259,7 +2302,8 @@
     "name": "Caleb Desnoyers",
     "nhl": "UTA",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "06axe": {
     "name": "Gabe Perreault",
@@ -2271,19 +2315,22 @@
     "name": "Cole Reschny",
     "nhl": "CGY",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "074mg": {
     "name": "Liam Ruck",
     "nhl": "PIT",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "074mh": {
     "name": "Markus Ruck",
     "nhl": "PIT",
     "nhlId": null,
-    "goalie": false
+    "goalie": false,
+    "zeroGameProspect": true
   },
   "04yi4": {
     "name": "Pyotr Kochetkov",
@@ -2313,12 +2360,14 @@
     "name": "Pyotr Andreyanov",
     "nhl": "CBJ",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   },
   "06pww": {
     "name": "Joshua Ravensbergen",
     "nhl": "SJS",
     "nhlId": null,
-    "goalie": true
+    "goalie": true,
+    "zeroGameProspect": true
   }
 }
