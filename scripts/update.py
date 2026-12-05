@@ -97,13 +97,28 @@ def main():
         save(path,raw)
     mappings_path = ROOT / "data" / "player-mappings.json"
     mappings = json.loads(mappings_path.read_text(encoding="utf-8"))
+    # Separate skater and goalie identities; only mapped players affect this league.
+    # Identical repeated career totals are harmless, conflicting totals are not.
+    wanted = {(("goalie" if m["goalie"] else "skater"), int(m["nhlId"]))
+              for m in mappings.values() if m.get("nhlId") is not None}
     careers = {}
     for kind in ("skater","goalie"):
-        for p in rows(kind,"gameTypeId=2"):
-            key = int(p["playerId"])
-            if key in careers:
-                raise ValueError("Duplicate NHL career identity")
-            careers[key] = p
+        ids = sorted(pid for k,pid in wanted if k == kind)
+        for offset in range(0,len(ids),50):
+            group = ids[offset:offset+50]
+            expression = "gameTypeId=2 and playerId in (" + ",".join(map(str,group)) + ")"
+            for p in rows(kind,expression):
+                key = (kind,int(p["playerId"]))
+                if key not in wanted or key[1] not in group:
+                    raise ValueError(f"NHL career filter not respected: {key}")
+                if key in careers:
+                    if int(careers[key]["gamesPlayed"]) != int(p["gamesPlayed"]):
+                        raise ValueError(f"Conflicting NHL career GP for {key}: {careers[key]['gamesPlayed']} vs {p['gamesPlayed']}")
+                    print(f"Identical duplicate career GP ignored: {key}",flush=True)
+                careers[key] = p
+        print(f"Career totals retrieved for {kind}: {sum(k == kind for k,_ in careers)}",flush=True)
+    if set(careers) != wanted:
+        raise ValueError(f"Missing mapped career totals: {sorted(wanted-set(careers))}")
     # Retrieve all season appearances using bounded date ranges.
     games = {}
     appearances = set()
@@ -156,7 +171,7 @@ def main():
     for fid,(tid,team,p) in live.items():
         m = mappings.get(fid,{})
         nid = m.get("nhlId")
-        career = careers.get(nid)
+        career = careers.get(("goalie" if m.get("goalie") else "skater",nid))
         if nid is not None and career is None:
             raise ValueError(f"Missing known career identity {fid}")
         audit = sorted(audits[fid])
