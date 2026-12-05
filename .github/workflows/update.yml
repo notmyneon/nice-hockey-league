@@ -2,7 +2,7 @@ name: Update eligibility
 on:
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
   group: nicehl-update
   cancel-in-progress: false
@@ -19,12 +19,10 @@ jobs:
         run: |
           python -m py_compile scripts/update.py
           python scripts/update.py
-      - name: Publish validated snapshot
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data.js data/rosters
-          if ! git diff --cached --quiet; then
-            git commit -m "Refresh NiceHL eligibility data"
-            git push
-          fi
+      - name: Save test results without changing live site
+        uses: actions/upload-artifact@v4
+        with:
+          name: eligibility-validation
+          path: |
+            data.js
+            data/rosters/
