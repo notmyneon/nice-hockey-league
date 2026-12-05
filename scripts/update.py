@@ -7,6 +7,7 @@ import re
 import time
 import urllib.parse
 import urllib.request
+import unicodedata
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FAN = "https://www.fantrax.com/fxea/general/"
@@ -122,6 +123,9 @@ def main():
     # Retrieve all season appearances using bounded date ranges.
     games = {}
     appearances = set()
+    season_names = collections.defaultdict(set)
+    def normalized(name):
+        return "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if c.isascii() and c.isalnum())
     today = now.date()
     cursor = START
     while cursor <= today:
@@ -141,6 +145,9 @@ def main():
                     raise ValueError("Duplicate player-game")
                 if int(row.get("gamesPlayed",0)) > 0:
                     appearances.add(key)
+                    name = row.get("skaterFullName") or row.get("goalieFullName")
+                    if name:
+                        season_names[(kind, normalized(name))].add(key[1])
         cursor += dt.timedelta(days=7)
     game_period = {}
     for gid,pid in appearances:
@@ -162,6 +169,30 @@ def main():
         if gid in game_period:
             by_game[gid].add(pid)
     season_gp = collections.Counter(pid for gid,pid in appearances if gid in game_period)
+    # A zero-game prospect is a user-confirmed baseline, not an inferred failed match.
+    # Detect first NHL appearances using the season feed and retrieve full career GP.
+    # Ambiguous matches are flagged instead of assuming zero.
+    for fid,m in mappings.items():
+        if not m.get("zeroGameProspect") or m.get("nhlId") is not None:
+            continue
+        kind = "goalie" if m["goalie"] else "skater"
+        candidates = season_names.get((kind,normalized(m["name"])),set())
+        if len(candidates) > 1:
+            m["zeroGameProspect"] = False
+            continue
+        if len(candidates) == 1:
+            nid = next(iter(candidates))
+            if any(other.get("nhlId")==nid for other in mappings.values()):
+                m["zeroGameProspect"] = False
+                continue
+            found = rows(kind,f"gameTypeId=2 and playerId={nid}")
+            totals = {int(p["gamesPlayed"]) for p in found if int(p["playerId"])==nid}
+            if len(totals)!=1:
+                raise ValueError(f"Cannot validate career totals for newly appearing prospect {fid}")
+            careers[(kind,nid)] = {"gamesPlayed":totals.pop()}
+            m["nhlId"] = nid
+            m["zeroGameProspect"] = False
+            print(f"New NHL identity mapped: {m['name']} ({nid})",flush=True)
     audits = collections.defaultdict(list)
     for gid, n in game_period.items():
         for fid,(tid,team,p) in historical[n].items():
@@ -176,12 +207,13 @@ def main():
         if nid is not None and career is None:
             raise ValueError(f"Missing known career identity {fid}")
         audit = sorted(audits[fid])
+        zero = bool(m.get("zeroGameProspect")) and nid is None
         output.append(dict(name=m.get("name",f"Unmapped player {fid}"),id=fid,team=team,teamId=tid,
                            nhl=m.get("nhl",""),position=p["position"],goalie=p["position"]=="G",
-                           status=states[p["status"]],career=int(career["gamesPlayed"]) if career else None,
-                           preSeasonGP=max(0,int(career["gamesPlayed"])-season_gp[nid]) if career else None,
-                           gp=len(audit) if career else None,current=sum(a[2]==tid for a in audit) if career else None,
-                           match="Mapped" if career else "Identity review",nhlId=nid,audit=audit))
+                           status=states[p["status"]],career=int(career["gamesPlayed"]) if career else (0 if zero else None),
+                           preSeasonGP=max(0,int(career["gamesPlayed"])-season_gp[nid]) if career else (0 if zero else None),
+                           gp=len(audit) if career else (0 if zero else None),current=sum(a[2]==tid for a in audit) if career else (0 if zero else None),
+                           match="Mapped" if career else ("No NHL GP (confirmed prospect)" if zero else "Identity review"),nhlId=nid,audit=audit))
     # Do not publish a regression in the independently validated historical audit.
     path = ROOT / "data.js"
     old, _ = json.JSONDecoder().raw_decode(path.read_text(encoding="utf-8").split("window.DATA=",1)[1])
@@ -194,7 +226,8 @@ def main():
             if not old_audit.issubset(new_audit) or p["gp"] is None or p["gp"] < previous["gp"] or p["career"] < previous["career"]:
                 raise ValueError(f"GP regression for {p['name']}; manual investigation required")
     meta = dict(updated=now.isoformat(),period=number,matched=sum(p["nhlId"] is not None for p in output),
-                unresolved=sum(p["nhlId"] is None for p in output),finalGames=len(game_period))
+                unresolved=sum(p["career"] is None for p in output),zeroGameProspects=sum(p["nhlId"] is None and p["career"]==0 for p in output),finalGames=len(game_period))
+    save(mappings_path,mappings)
     tmp = path.with_suffix(".tmp")
     tmp.write_text("window.DATA="+json.dumps(output,ensure_ascii=False,separators=(",",":"))+";\nwindow.DATA_STATUS="+json.dumps(meta)+";\n",encoding="utf-8")
     tmp.replace(path)
