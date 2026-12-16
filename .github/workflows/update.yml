@@ -43,6 +43,8 @@ jobs:
         run: |
           mkdir -p _site
           cp index.html data.js team-logos.js _site/
+          version=$(sha256sum data.js | cut -c1-16)
+          sed -i "s|src=\"data.js\"|src=\"data.js?v=$version\"|" _site/index.html
       - name: Package website for GitHub Pages
         uses: actions/upload-pages-artifact@v3
         with:
