@@ -25,6 +25,8 @@ jobs:
           restore-keys: |
             nicehl-rosters-20262027-
       - name: Validate and rebuild data
+        env:
+          FANTRAX_API_KEY: ${{ secrets.FANTRAX_API_KEY }}
         run: |
           python -m py_compile scripts/update.py
           python scripts/update.py
