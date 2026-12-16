@@ -2,6 +2,7 @@
 import collections
 import datetime as dt
 import json
+import os
 import pathlib
 import re
 import time
@@ -21,11 +22,19 @@ CACHE = ROOT / "data" / "rosters"
 CACHE.mkdir(parents=True, exist_ok=True)
 
 def get(url, **params):
+    fantrax = url.startswith(FAN)
+    if fantrax:
+        key = os.environ.get("FANTRAX_API_KEY", "").strip()
+        if not key:
+            raise RuntimeError("Missing FANTRAX_API_KEY GitHub Actions secret")
+        params["apiKey"] = key
     if params:
         url += "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "NiceHL eligibility tracker/1.0"})
     with urllib.request.urlopen(req, timeout=90) as resp:
         data = json.load(resp)
+    if fantrax and isinstance(data, dict) and data.get("error"):
+        raise RuntimeError("Fantrax API returned an error; check API key and league access")
     time.sleep(1)
     return data
 
