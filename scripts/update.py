@@ -32,14 +32,27 @@ def get(url, **params):
     if params:
         url += "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "NiceHL eligibility tracker/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            data = json.load(resp)
-    except urllib.error.HTTPError as exc:
-        if not fantrax:
-            # NHL errors are safe to describe without ever logging a Fantrax key.
-            print(f"NHL request failed: {urllib.parse.urlsplit(url).path}: HTTP {exc.code}", flush=True)
-        raise
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                data = json.load(resp)
+            break
+        except urllib.error.HTTPError as exc:
+            if not fantrax:
+                print(f"NHL request failed: {urllib.parse.urlsplit(url).path}: HTTP {exc.code}", flush=True)
+            if fantrax or exc.code not in {429, 500, 502, 503, 504} or attempt == 2:
+                raise
+            retry_after = exc.headers.get("Retry-After", "")
+            delay = (int(retry_after) if retry_after.isdigit() else 10 * (attempt + 1))
+            # If the server requests a longer pause, preserve the last valid
+            # dataset rather than repeatedly hammering its endpoint.
+            if delay > 120:
+                raise
+            time.sleep(max(5, delay))
+        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+            if fantrax or attempt == 2:
+                raise
+            time.sleep(10 * (attempt + 1))
     if fantrax and isinstance(data, dict) and data.get("error"):
         raise RuntimeError("Fantrax API returned an error; check API key and league access")
     time.sleep(1)
@@ -82,7 +95,113 @@ def profile_career(kind, nid):
     gp = profile["careerTotals"]["regularSeason"]["gamesPlayed"]
     if type(gp) is not int or gp < 0:
         raise ValueError(f"Invalid NHL profile career GP: {kind}/{nid}")
-    return {"playerId": nid, "gamesPlayed": gp}
+    featured = profile.get("featuredStats", {})
+    season_gp = None
+    if featured.get("season") == SEASON:
+        season_gp = featured.get("regularSeason", {}).get("subSeason", {}).get("gamesPlayed")
+    if season_gp is None and isinstance(profile.get("seasonTotals"), list):
+        records = [r for r in profile["seasonTotals"] if r.get("season") == SEASON and r.get("gameTypeId") == 2 and r.get("leagueAbbrev") == "NHL"]
+        # Multiple NHL teams in one season may have both combined and team rows.
+        if len(records) <= 1:
+            season_gp = records[0]["gamesPlayed"] if records else 0
+    if season_gp is not None and (type(season_gp) is not int or not 0 <= season_gp <= gp):
+        raise ValueError(f"Invalid NHL profile season GP: {kind}/{nid}")
+    return {"playerId": nid, "gamesPlayed": gp, "seasonGP": season_gp}
+
+def official_game_log(nid, games):
+    response = get(WEB + f"player/{nid}/game-log/{SEASON}/2")
+    if int(response["seasonId"]) != SEASON or int(response["gameTypeId"]) != 2:
+        raise ValueError(f"Unexpected NHL game log season for {nid}")
+    result = set()
+    for row in response["gameLog"]:
+        gid = int(row["gameId"])
+        if gid in result or gid not in games or row["gameDate"] != games[gid][0]:
+            raise ValueError(f"Invalid NHL game-log entry for {nid}: {gid}")
+        result.add(gid)
+    return result
+
+def boxscore_appearances(games, expected, today, use_profile):
+    # Finished-game cache; refresh recent games to pick up scoring corrections.
+    folder = CACHE / "nhl-boxscores-v1"
+    folder.mkdir(exist_ok=True)
+    identities_path = folder / "identities.json"
+    identities = json.loads(identities_path.read_text(encoding="utf-8")) if identities_path.exists() else {}
+    seen = set()
+    names = collections.defaultdict(set)
+    candidates = collections.defaultdict(set)
+    zero = set()
+    logs = {}
+    for i, gid in enumerate(sorted(expected)):
+        date, _, state = games[gid]
+        path = folder / f"{gid}.json"
+        cacheable = state == "OFF" and dt.date.fromisoformat(date) < today - dt.timedelta(days=3)
+        if cacheable and path.exists():
+            box = json.loads(path.read_text(encoding="utf-8"))
+        else:
+            box = get(WEB + f"gamecenter/{gid}/boxscore")
+        if int(box["id"]) != gid or box["gameDate"] != date or box["gameType"] != 2 or box["season"] != SEASON or box["gameState"] not in {"OFF", "FINAL"}:
+            raise ValueError(f"Invalid completed NHL boxscore {gid}")
+        entries = {}
+        for side in ("awayTeam", "homeTeam"):
+            team = box["playerByGameStats"][side]
+            if len(team["forwards"]) + len(team["defense"]) < 12 or not team["goalies"]:
+                raise ValueError(f"Incomplete NHL boxscore {gid}/{side}")
+            positive_goalies = 0
+            for group in ("forwards", "defense", "goalies"):
+                kind = "goalie" if group == "goalies" else "skater"
+                for row in team[group]:
+                    nid = int(row["playerId"])
+                    if nid in entries:
+                        raise ValueError(f"Duplicate NHL boxscore player {gid}/{nid}")
+                    toi = row["toi"]
+                    if not re.fullmatch(r"\d+:\d{2}", toi) or int(toi.split(":")[1]) >= 60:
+                        raise ValueError(f"Invalid NHL TOI {gid}/{nid}: {toi}")
+                    played = any(int(x) for x in toi.split(":"))
+                    entries[nid] = (kind, played)
+                    candidates[nid].add(gid)
+                    if played:
+                        seen.add((gid, nid))
+                        if kind == "goalie":
+                            positive_goalies += 1
+                    else:
+                        zero.add((gid, nid, kind))
+            if not positive_goalies:
+                raise ValueError(f"No participating goalie in NHL boxscore {gid}/{side}")
+        if not all(str(nid) in identities for nid in entries):
+            pbp = get(WEB + f"gamecenter/{gid}/play-by-play")
+            if int(pbp["id"]) != gid:
+                raise ValueError(f"Wrong NHL play-by-play identity {gid}")
+            for p in pbp["rosterSpots"]:
+                nid = str(int(p["playerId"]))
+                name = p["firstName"]["default"] + " " + p["lastName"]["default"]
+                kind = "goalie" if p["positionCode"] == "G" else "skater"
+                identities[nid] = [kind, name]
+            save(identities_path, identities)
+        for nid, (kind, _) in entries.items():
+            if str(nid) not in identities or identities[str(nid)][0] != kind:
+                raise ValueError(f"Missing NHL full identity {gid}/{nid}")
+        if cacheable and not path.exists():
+            save(path, box)
+        if (i + 1) % 50 == 0:
+            print(f"NHL boxscores validated: {i + 1}/{len(expected)}", flush=True)
+    # A zero-TOI line may be an unused goalie, or a player credited with a game
+    # for a penalty. Resolve these via the official season-specific player log.
+    for gid, nid, kind in sorted(zero):
+        if nid not in logs:
+            try:
+                logs[nid] = official_game_log(nid, games)
+            except urllib.error.HTTPError as exc:
+                if exc.code != 404 or use_profile(kind, nid)["seasonGP"] != 0:
+                    raise
+                logs[nid] = set()
+        if gid in logs[nid]:
+            seen.add((gid, nid))
+    for gid, nid in seen:
+        kind, name = identities[str(nid)]
+        name_key = "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if c.isascii() and c.isalnum())
+        names[(kind, name_key)].add(nid)
+    print(f"NHL boxscores: {len(expected)} completed games, {len(seen)} player appearances", flush=True)
+    return seen, names, candidates, logs
 
 def record_fields(raw):
     # Inspect only field names, never actual data values or credentials.
@@ -161,7 +280,7 @@ def main():
         if exc.code not in {400, 404, 410}:
             raise exc
         if not use_profiles:
-            print(f"NHL career summary returned HTTP {exc.code}; switching to validated NHL player profiles", flush=True)
+            print(f"NHL statistics summary returned HTTP {exc.code}; switching to validated NHL player profiles", flush=True)
         use_profiles = True
         if not inspected_fantrax:
             inspected_fantrax = True
@@ -278,52 +397,45 @@ def main():
     except Exception as exc:
         directory_status = "Unavailable; existing mappings retained"
         print(f"WARNING: Automatic player identification skipped: {exc}",flush=True)
-    # Retrieve all season appearances using bounded date ranges.
+    # Load the schedule first so either participation source is checked against
+    # the same complete set of final regular-season games.
     games = {}
     appearances = set()
     season_names = collections.defaultdict(set)
-    def normalized(name):
-        return "".join(c for c in unicodedata.normalize("NFKD", name.casefold()) if c.isascii() and c.isalnum())
     today = now.date()
     cursor = START
     while cursor <= today:
-        end = min(cursor + dt.timedelta(days=6),today)
         schedule = get(WEB + "schedule/" + str(cursor))
         for day in schedule["gameWeek"]:
             for game in day["games"]:
                 if game["gameType"] == 2:
                     games[int(game["id"])] = (day["date"],stamp(game["startTimeUTC"]),game["gameState"])
-        for kind in ("skater","goalie"):
-            expr = f"seasonId={SEASON} and gameTypeId=2 and gameDate>='{cursor}' and gameDate<='{end}'"
-            try:
-                game_rows = rows(kind,expr,True)
-            except urllib.error.HTTPError as exc:
-                # A career total alone cannot establish a fantasy start.
-                # Preserve the prior dataset if the game participation feed fails.
-                if not inspected_fantrax:
-                    inspected_fantrax = True
-                    inspect_fantrax_player_info()
-                known = next((m for m in mappings.values() if m.get("nhlId") is not None), None)
-                if known is not None:
-                    try:
-                        use_profile("goalie" if known["goalie"] else "skater", int(known["nhlId"]))
-                        print("NHL player-profile career GP diagnostic succeeded", flush=True)
-                    except Exception as profile_exc:
-                        print(f"NHL player-profile diagnostic failed: {type(profile_exc).__name__}", flush=True)
-                print("NHL game participation feed unavailable; cannot validate fantasy GP. Prior dataset preserved.", flush=True)
-                raise
-            for row in game_rows:
-                if not str(cursor) <= str(row["gameDate"])[:10] <= str(end):
-                    raise ValueError("Date filter not respected")
-                key = (int(row["gameId"]),int(row["playerId"]))
-                if key in appearances:
-                    raise ValueError("Duplicate player-game")
-                if int(row.get("gamesPlayed",0)) > 0:
-                    appearances.add(key)
-                    name = row.get("skaterFullName") or row.get("goalieFullName")
-                    if name:
-                        season_names[(kind, normalized(name))].add(key[1])
         cursor += dt.timedelta(days=7)
+    expected = {gid for gid,(date,when,state) in games.items() if START <= dt.date.fromisoformat(date) <= today and state in {"OFF","FINAL"}}
+    boxscore_mode = False
+    try:
+        cursor = START
+        while cursor <= today:
+            end = min(cursor + dt.timedelta(days=6),today)
+            for kind in ("skater","goalie"):
+                expr = f"seasonId={SEASON} and gameTypeId=2 and gameDate>='{cursor}' and gameDate<='{end}'"
+                for row in rows(kind,expr,True):
+                    if not str(cursor) <= str(row["gameDate"])[:10] <= str(end):
+                        raise ValueError("Date filter not respected")
+                    key = (int(row["gameId"]),int(row["playerId"]))
+                    if key in appearances:
+                        raise ValueError("Duplicate player-game")
+                    if int(row.get("gamesPlayed",0)) > 0:
+                        appearances.add(key)
+                        name = row.get("skaterFullName") or row.get("goalieFullName")
+                        if name:
+                            season_names[(kind, normalized(name))].add(key[1])
+            cursor += dt.timedelta(days=7)
+    except urllib.error.HTTPError as exc:
+        switch_to_profiles(exc)
+        print("NHL game statistics unavailable; rebuilding from official completed-game boxscores", flush=True)
+        boxscore_mode = True
+        appearances, season_names, box_candidates, game_logs = boxscore_appearances(games, expected, today, use_profile)
     game_period = {}
     for gid,pid in appearances:
         if gid not in games:
@@ -398,6 +510,28 @@ def main():
             m["nhlId"] = nid
             m["zeroGameProspect"] = False
             print(f"New NHL identity mapped: {m['name']} ({nid})",flush=True)
+    if boxscore_mode:
+        # Compare every mapped player's reconstructed season appearances with
+        # the official profile. Resolve discrepancies against the game log;
+        # never publish an unsupported assumption about GP.
+        for (kind, nid), career in careers.items():
+            summary = use_profile(kind, nid)
+            actual = {gid for gid in expected if nid in by_game[gid]}
+            if summary["seasonGP"] is None or len(actual) != summary["seasonGP"] or nid in game_logs:
+                logged = game_logs.get(nid)
+                if logged is None:
+                    logged = official_game_log(nid, games)
+                official = logged & expected
+                if not official.issubset(box_candidates.get(nid, set())):
+                    raise ValueError(f"Official NHL game log has missing boxscore entries for {nid}")
+                if summary["seasonGP"] is not None and len(logged) != summary["seasonGP"]:
+                    raise ValueError(f"NHL profile and game log disagree for {nid}")
+                for gid in actual - official:
+                    by_game[gid].remove(nid)
+                for gid in official - actual:
+                    by_game[gid].add(nid)
+                season_gp[nid] = len(official)
+        print("NHL boxscore season counts cross-checked against official player profiles/logs", flush=True)
     audits = collections.defaultdict(list)
     for gid, n in game_period.items():
         for fid,(tid,team,p) in historical[n].items():
@@ -431,7 +565,7 @@ def main():
             if not old_audit.issubset(new_audit) or p["gp"] is None or p["gp"] < previous["gp"] or p["career"] < previous["career"]:
                 raise ValueError(f"GP regression for {p['name']}; manual investigation required")
     meta = dict(updated=now.isoformat(),period=number,matched=sum(p["nhlId"] is not None for p in output),
-                unresolved=sum(p["career"] is None for p in output),zeroGameProspects=sum(p["nhlId"] is None and p["career"]==0 for p in output),finalGames=len(game_period),directoryStatus=directory_status,careerSource="NHL player profiles" if use_profiles else "NHL statistics summary")
+                unresolved=sum(p["career"] is None for p in output),zeroGameProspects=sum(p["nhlId"] is None and p["career"]==0 for p in output),finalGames=len(game_period),directoryStatus=directory_status,careerSource="NHL player profiles" if use_profiles else "NHL statistics summary",participationSource="NHL boxscores and game logs" if boxscore_mode else "NHL statistics summary")
     save(mappings_path,mappings)
     tmp = path.with_suffix(".tmp")
     tmp.write_text("window.DATA="+json.dumps(output,ensure_ascii=False,separators=(",",":"))+";\nwindow.DATA_STATUS="+json.dumps(meta)+";\n",encoding="utf-8")
