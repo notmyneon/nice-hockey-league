@@ -6,6 +6,7 @@ import os
 import pathlib
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import unicodedata
@@ -31,8 +32,14 @@ def get(url, **params):
     if params:
         url += "?" + urllib.parse.urlencode(params)
     req = urllib.request.Request(url, headers={"Accept": "application/json", "User-Agent": "NiceHL eligibility tracker/1.0"})
-    with urllib.request.urlopen(req, timeout=90) as resp:
-        data = json.load(resp)
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            data = json.load(resp)
+    except urllib.error.HTTPError as exc:
+        if not fantrax:
+            # NHL errors are safe to describe without ever logging a Fantrax key.
+            print(f"NHL request failed: {urllib.parse.urlsplit(url).path}: HTTP {exc.code}", flush=True)
+        raise
     if fantrax and isinstance(data, dict) and data.get("error"):
         raise RuntimeError("Fantrax API returned an error; check API key and league access")
     time.sleep(1)
@@ -67,6 +74,40 @@ def rows(kind, expression, game=False):
             if start != total:
                 raise ValueError("NHL pagination count changed")
             return out
+
+def profile_career(kind, nid):
+    profile = get(WEB + f"player/{nid}/landing")
+    if int(profile["playerId"]) != nid or (profile["position"] == "G") != (kind == "goalie"):
+        raise ValueError(f"NHL profile identity mismatch: {kind}/{nid}")
+    gp = profile["careerTotals"]["regularSeason"]["gamesPlayed"]
+    if type(gp) is not int or gp < 0:
+        raise ValueError(f"Invalid NHL profile career GP: {kind}/{nid}")
+    return {"playerId": nid, "gamesPlayed": gp}
+
+def record_fields(raw):
+    # Inspect only field names, never actual data values or credentials.
+    entries = raw.values() if isinstance(raw, dict) else raw if isinstance(raw, list) else []
+    fields = set()
+    for entry in entries:
+        if isinstance(entry, dict):
+            fields.update(entry)
+    return sorted(fields)[:80]
+
+def inspect_fantrax_player_info():
+    # The documented player info call is an ADP feed; check its actual schema
+    # and the league's player directory before considering it a career source.
+    try:
+        full = get(FAN + "getLeagueInfo", leagueId=LEAGUE, excludePlayerInfo="false")
+        raw = full.get("playerInfo", {})
+        print(f"Fantrax league playerInfo record fields: {record_fields(raw)}", flush=True)
+    except Exception as exc:
+        print(f"Fantrax league playerInfo inspection unavailable: {type(exc).__name__}", flush=True)
+    try:
+        adp = get(FAN + "getAdp", sport="NHL", start=0, limit=5)
+        raw = adp.get("players", adp.get("data", adp)) if isinstance(adp, dict) else adp
+        print(f"Fantrax ADP record fields: {record_fields(raw)}", flush=True)
+    except Exception as exc:
+        print(f"Fantrax ADP inspection unavailable: {type(exc).__name__}", flush=True)
 
 def roster(data, number, teams):
     if int(data["period"]) != number or set(data["rosters"]) != teams:
@@ -107,6 +148,31 @@ def main():
         save(path,raw)
     mappings_path = ROOT / "data" / "player-mappings.json"
     mappings = json.loads(mappings_path.read_text(encoding="utf-8"))
+    use_profiles = False
+    inspected_fantrax = False
+    profile_cache = {}
+    def use_profile(kind, nid):
+        key = (kind, nid)
+        if key not in profile_cache:
+            profile_cache[key] = profile_career(kind, nid)
+        return profile_cache[key]
+    def switch_to_profiles(exc):
+        nonlocal use_profiles, inspected_fantrax
+        if exc.code not in {400, 404, 410}:
+            raise exc
+        if not use_profiles:
+            print(f"NHL career summary returned HTTP {exc.code}; switching to validated NHL player profiles", flush=True)
+        use_profiles = True
+        if not inspected_fantrax:
+            inspected_fantrax = True
+            inspect_fantrax_player_info()
+    def single_career(kind, nid):
+        if not use_profiles:
+            try:
+                return rows(kind, f"gameTypeId=2 and playerId={nid}")
+            except urllib.error.HTTPError as exc:
+                switch_to_profiles(exc)
+        return [use_profile(kind, nid)]
     # Refresh the public player directory, including free agents. Resolve all
     # previously unseen IDs from current AND historical rosters before auditing GP.
     def normalized(name):
@@ -158,6 +224,8 @@ def main():
             sample = next(iter(directory.values()))
             raise ValueError(f"Fantrax directory format/coverage failed: {verified}/{len(checks)} names; sample keys: {list(sample) if isinstance(sample,dict) else type(sample).__name__}")
         print(f"Fantrax player directory: {len(directory)} entries; {verified}/{len(checks)} known names verified",flush=True)
+        print(f"Fantrax player directory record fields: {record_fields(directory)}", flush=True)
+        print(f"Fantrax live roster record fields: {sorted(set().union(*(p.keys() for _,_,p in live.values())))}", flush=True)
         roster_union = {}
         for entries in historical.values():
             roster_union.update(entries)
@@ -191,16 +259,14 @@ def main():
                     print(f"Identity collision: {name} ({fid})",flush=True)
                     continue
                 kind = "goalie" if goalie else "skater"
-                records = rows(kind,f"gameTypeId=2 and playerId={nid}")
+                records = single_career(kind,nid)
                 totals = {int(x["gamesPlayed"]) for x in records if int(x["playerId"])==nid}
                 if len(totals)==1 and next(iter(totals))>0:
                     m.update(nhlId=nid,nhl=candidate.get("teamAbbrev") or m["nhl"])
                     print(f"Auto-mapped {name} ({fid} -> {nid})",flush=True)
-                elif not records:
+                elif not records or totals == {0}:
                     # An empty statistics response alone is not proof of zero NHL GP.
-                    profile = get(WEB + f"player/{nid}/landing")
-                    regular = profile.get("careerTotals",{}).get("regularSeason",{})
-                    if regular.get("gamesPlayed")==0:
+                    if use_profile(kind,nid)["gamesPlayed"]==0:
                         m["zeroGameProspect"]=True
                         print(f"Verified zero-game prospect: {name} ({fid})",flush=True)
                     else:
@@ -212,28 +278,6 @@ def main():
     except Exception as exc:
         directory_status = "Unavailable; existing mappings retained"
         print(f"WARNING: Automatic player identification skipped: {exc}",flush=True)
-    # Separate skater and goalie identities; only mapped players affect this league.
-    # Identical repeated career totals are harmless, conflicting totals are not.
-    wanted = {(("goalie" if m["goalie"] else "skater"), int(m["nhlId"]))
-              for m in mappings.values() if m.get("nhlId") is not None}
-    careers = {}
-    for kind in ("skater","goalie"):
-        ids = sorted(pid for k,pid in wanted if k == kind)
-        for offset in range(0,len(ids),50):
-            group = ids[offset:offset+50]
-            expression = "gameTypeId=2 and playerId in (" + ",".join(map(str,group)) + ")"
-            for p in rows(kind,expression):
-                key = (kind,int(p["playerId"]))
-                if key not in wanted or key[1] not in group:
-                    raise ValueError(f"NHL career filter not respected: {key}")
-                if key in careers:
-                    if int(careers[key]["gamesPlayed"]) != int(p["gamesPlayed"]):
-                        raise ValueError(f"Conflicting NHL career GP for {key}: {careers[key]['gamesPlayed']} vs {p['gamesPlayed']}")
-                    print(f"Identical duplicate career GP ignored: {key}",flush=True)
-                careers[key] = p
-        print(f"Career totals retrieved for {kind}: {sum(k == kind for k,_ in careers)}",flush=True)
-    if set(careers) != wanted:
-        raise ValueError(f"Missing mapped career totals: {sorted(wanted-set(careers))}")
     # Retrieve all season appearances using bounded date ranges.
     games = {}
     appearances = set()
@@ -251,7 +295,24 @@ def main():
                     games[int(game["id"])] = (day["date"],stamp(game["startTimeUTC"]),game["gameState"])
         for kind in ("skater","goalie"):
             expr = f"seasonId={SEASON} and gameTypeId=2 and gameDate>='{cursor}' and gameDate<='{end}'"
-            for row in rows(kind,expr,True):
+            try:
+                game_rows = rows(kind,expr,True)
+            except urllib.error.HTTPError as exc:
+                # A career total alone cannot establish a fantasy start.
+                # Preserve the prior dataset if the game participation feed fails.
+                if not inspected_fantrax:
+                    inspected_fantrax = True
+                    inspect_fantrax_player_info()
+                known = next((m for m in mappings.values() if m.get("nhlId") is not None), None)
+                if known is not None:
+                    try:
+                        use_profile("goalie" if known["goalie"] else "skater", int(known["nhlId"]))
+                        print("NHL player-profile career GP diagnostic succeeded", flush=True)
+                    except Exception as profile_exc:
+                        print(f"NHL player-profile diagnostic failed: {type(profile_exc).__name__}", flush=True)
+                print("NHL game participation feed unavailable; cannot validate fantasy GP. Prior dataset preserved.", flush=True)
+                raise
+            for row in game_rows:
                 if not str(cursor) <= str(row["gameDate"])[:10] <= str(end):
                     raise ValueError("Date filter not respected")
                 key = (int(row["gameId"]),int(row["playerId"]))
@@ -283,6 +344,36 @@ def main():
         if gid in game_period:
             by_game[gid].add(pid)
     season_gp = collections.Counter(pid for gid,pid in appearances if gid in game_period)
+    # Separate skater and goalie identities; only mapped players affect this league.
+    # Identical repeated career totals are harmless, conflicting totals are not.
+    wanted = {(("goalie" if m["goalie"] else "skater"), int(m["nhlId"]))
+              for m in mappings.values() if m.get("nhlId") is not None}
+    careers = {}
+    for kind in ("skater","goalie"):
+        ids = sorted(pid for k,pid in wanted if k == kind)
+        for offset in range(0,len(ids),50):
+            group = ids[offset:offset+50]
+            expression = "gameTypeId=2 and playerId in (" + ",".join(map(str,group)) + ")"
+            if use_profiles:
+                batch = [use_profile(kind, pid) for pid in group]
+            else:
+                try:
+                    batch = rows(kind,expression)
+                except urllib.error.HTTPError as exc:
+                    switch_to_profiles(exc)
+                    batch = [use_profile(kind, pid) for pid in group]
+            for p in batch:
+                key = (kind,int(p["playerId"]))
+                if key not in wanted or key[1] not in group:
+                    raise ValueError(f"NHL career filter not respected: {key}")
+                if key in careers:
+                    if int(careers[key]["gamesPlayed"]) != int(p["gamesPlayed"]):
+                        raise ValueError(f"Conflicting NHL career GP for {key}: {careers[key]['gamesPlayed']} vs {p['gamesPlayed']}")
+                    print(f"Identical duplicate career GP ignored: {key}",flush=True)
+                careers[key] = p
+        print(f"Career totals retrieved for {kind}: {sum(k == kind for k,_ in careers)}",flush=True)
+    if set(careers) != wanted:
+        raise ValueError(f"Missing mapped career totals: {sorted(wanted-set(careers))}")
     # A zero-game prospect is a user-confirmed baseline, not an inferred failed match.
     # Detect first NHL appearances using the season feed and retrieve full career GP.
     # Ambiguous matches are flagged instead of assuming zero.
@@ -299,7 +390,7 @@ def main():
             if any(other.get("nhlId")==nid for other in mappings.values()):
                 m["zeroGameProspect"] = False
                 continue
-            found = rows(kind,f"gameTypeId=2 and playerId={nid}")
+            found = single_career(kind,nid)
             totals = {int(p["gamesPlayed"]) for p in found if int(p["playerId"])==nid}
             if len(totals)!=1:
                 raise ValueError(f"Cannot validate career totals for newly appearing prospect {fid}")
@@ -340,7 +431,7 @@ def main():
             if not old_audit.issubset(new_audit) or p["gp"] is None or p["gp"] < previous["gp"] or p["career"] < previous["career"]:
                 raise ValueError(f"GP regression for {p['name']}; manual investigation required")
     meta = dict(updated=now.isoformat(),period=number,matched=sum(p["nhlId"] is not None for p in output),
-                unresolved=sum(p["career"] is None for p in output),zeroGameProspects=sum(p["nhlId"] is None and p["career"]==0 for p in output),finalGames=len(game_period),directoryStatus=directory_status)
+                unresolved=sum(p["career"] is None for p in output),zeroGameProspects=sum(p["nhlId"] is None and p["career"]==0 for p in output),finalGames=len(game_period),directoryStatus=directory_status,careerSource="NHL player profiles" if use_profiles else "NHL statistics summary")
     save(mappings_path,mappings)
     tmp = path.with_suffix(".tmp")
     tmp.write_text("window.DATA="+json.dumps(output,ensure_ascii=False,separators=(",",":"))+";\nwindow.DATA_STATUS="+json.dumps(meta)+";\n",encoding="utf-8")
